@@ -3907,11 +3907,11 @@ function normalizeUnitRow(row: any): Record<string, any> {
     bathrooms: row?.bathrooms || pickRaw(raw, ['bathrooms', 'Bathrooms']) || 0,
     square_feet: row?.square_feet || pickRaw(raw, ['square_feet', 'squareFeet', 'SquareFeet']) || 0,
     market_rent: row?.market_rent || pickRaw(raw, ['market_rent', 'marketRent', 'MarketRent']) || 0,
-    type: String(pickRaw(raw, ['type', 'Type', 'unit_type', 'UnitType']) || ''),
-    lease_status: String(pickRaw(raw, ['lease_status', 'leaseStatus', 'LeaseStatus']) || ''),
-    tenant_name: String(pickRaw(raw, ['tenant_name', 'tenantName', 'TenantName', 'tenant', 'Tenant']) || ''),
-    lease_start: String(pickRaw(raw, ['lease_start', 'leaseStart', 'LeaseStart']) || ''),
-    lease_end: String(pickRaw(raw, ['lease_end', 'leaseEnd', 'LeaseEnd']) || ''),
+    type: String(row?.type || pickRaw(raw, ['type', 'Type', 'unit_type', 'UnitType']) || ''),
+    lease_status: String(row?.lease_status || pickRaw(raw, ['lease_status', 'leaseStatus', 'LeaseStatus']) || ''),
+    tenant_name: String(row?.tenant_name || pickRaw(raw, ['tenant_name', 'tenantName', 'TenantName', 'tenant', 'Tenant']) || ''),
+    lease_start: String(row?.lease_start || pickRaw(raw, ['lease_start', 'leaseStart', 'LeaseStart']) || ''),
+    lease_end: String(row?.lease_end || pickRaw(raw, ['lease_end', 'leaseEnd', 'LeaseEnd']) || ''),
     _source: 'postgres_local',
   };
   return normalized;
@@ -8087,52 +8087,72 @@ app.get('/api/local/units', async (req: Request, res: Response) => {
     const scopeIds = getPropertyGroupFilters(req);
 
     if (propertyId && scopeIds.length) {
-      const rows = await queryClient`
+      const rows = await queryClient.unsafe(`
         select u.unit_id, u.property_id, u.name, u.unit_number, u.status, u.bedrooms, u.bathrooms,
-               u.square_feet, u.market_rent, u.raw_json
+               u.square_feet, u.market_rent,
+               coalesce(u.raw_json->>'type', u.raw_json->>'Type', u.raw_json->>'unit_type', u.raw_json->>'UnitType') as type,
+               coalesce(u.raw_json->>'lease_status', u.raw_json->>'leaseStatus', u.raw_json->>'LeaseStatus') as lease_status,
+               coalesce(u.raw_json->>'tenant_name', u.raw_json->>'tenantName', u.raw_json->>'TenantName', u.raw_json->>'tenant', u.raw_json->>'Tenant') as tenant_name,
+               coalesce(u.raw_json->>'lease_start', u.raw_json->>'leaseStart', u.raw_json->>'LeaseStart') as lease_start,
+               coalesce(u.raw_json->>'lease_end', u.raw_json->>'leaseEnd', u.raw_json->>'LeaseEnd') as lease_end
         from appfolio_units u
         inner join appfolio_properties p on p.id = u.property_id
-        where u.property_id = ${propertyId}
-          and p.property_group_id = ANY(${scopeIds}::text[])
+        where u.property_id = $1
+          and p.property_group_id = ANY($2::text[])
         order by u.unit_number asc
-        limit ${limit}
-      `;
+        limit $3
+      `, [propertyId, scopeIds, limit]);
       const results = (rows as any[]).map(normalizeUnitRow);
       res.json({ ok: true, results, count: results.length, source: 'postgres_local' });
     } else if (propertyId) {
-      const rows = await queryClient`
+      const rows = await queryClient.unsafe(`
         select unit_id, property_id, name, unit_number, status, bedrooms, bathrooms,
-               square_feet, market_rent, raw_json
+               square_feet, market_rent,
+               coalesce(raw_json->>'type', raw_json->>'Type', raw_json->>'unit_type', raw_json->>'UnitType') as type,
+               coalesce(raw_json->>'lease_status', raw_json->>'leaseStatus', raw_json->>'LeaseStatus') as lease_status,
+               coalesce(raw_json->>'tenant_name', raw_json->>'tenantName', raw_json->>'TenantName', raw_json->>'tenant', raw_json->>'Tenant') as tenant_name,
+               coalesce(raw_json->>'lease_start', raw_json->>'leaseStart', raw_json->>'LeaseStart') as lease_start,
+               coalesce(raw_json->>'lease_end', raw_json->>'leaseEnd', raw_json->>'LeaseEnd') as lease_end
         from appfolio_units
-        where property_id = ${propertyId}
+        where property_id = $1
         order by unit_number asc
-        limit ${limit}
-      `;
+        limit $2
+      `, [propertyId, limit]);
       const results = (rows as any[]).map(normalizeUnitRow);
       res.json({ ok: true, results, count: results.length, source: 'postgres_local' });
     } else if (scopeIds.length) {
-      const rows = await queryClient`
+      const rows = await queryClient.unsafe(`
         select u.unit_id, u.property_id, u.name, u.unit_number, u.status, u.bedrooms, u.bathrooms,
-               u.square_feet, u.market_rent, u.raw_json
+               u.square_feet, u.market_rent,
+               coalesce(u.raw_json->>'type', u.raw_json->>'Type', u.raw_json->>'unit_type', u.raw_json->>'UnitType') as type,
+               coalesce(u.raw_json->>'lease_status', u.raw_json->>'leaseStatus', u.raw_json->>'LeaseStatus') as lease_status,
+               coalesce(u.raw_json->>'tenant_name', u.raw_json->>'tenantName', u.raw_json->>'TenantName', u.raw_json->>'tenant', u.raw_json->>'Tenant') as tenant_name,
+               coalesce(u.raw_json->>'lease_start', u.raw_json->>'leaseStart', u.raw_json->>'LeaseStart') as lease_start,
+               coalesce(u.raw_json->>'lease_end', u.raw_json->>'leaseEnd', u.raw_json->>'LeaseEnd') as lease_end
         from appfolio_units u
         inner join appfolio_properties p on p.id = u.property_id
          where (
-           p.property_group_id = ANY(${scopeIds}::text[])
-           or p.raw_json->'PropertyGroupIds' ?| (${scopeIds}::text[])
+           p.property_group_id = ANY($1::text[])
+           or p.raw_json->'PropertyGroupIds' ?| ($1::text[])
          )
         order by u.unit_number asc
-        limit ${limit}
-      `;
+        limit $2
+      `, [scopeIds, limit]);
       const results = (rows as any[]).map(normalizeUnitRow);
       res.json({ ok: true, results, count: results.length, source: 'postgres_local' });
     } else {
-      const rows = await queryClient`
+      const rows = await queryClient.unsafe(`
         select unit_id, property_id, name, unit_number, status, bedrooms, bathrooms,
-               square_feet, market_rent, raw_json
+               square_feet, market_rent,
+               coalesce(raw_json->>'type', raw_json->>'Type', raw_json->>'unit_type', raw_json->>'UnitType') as type,
+               coalesce(raw_json->>'lease_status', raw_json->>'leaseStatus', raw_json->>'LeaseStatus') as lease_status,
+               coalesce(raw_json->>'tenant_name', raw_json->>'tenantName', raw_json->>'TenantName', raw_json->>'tenant', raw_json->>'Tenant') as tenant_name,
+               coalesce(raw_json->>'lease_start', raw_json->>'leaseStart', raw_json->>'LeaseStart') as lease_start,
+               coalesce(raw_json->>'lease_end', raw_json->>'leaseEnd', raw_json->>'LeaseEnd') as lease_end
         from appfolio_units
         order by unit_number asc
-        limit ${limit}
-      `;
+        limit $1
+      `, [limit]);
       const results = (rows as any[]).map(normalizeUnitRow);
       res.json({ ok: true, results, count: results.length, source: 'postgres_local' });
     }
