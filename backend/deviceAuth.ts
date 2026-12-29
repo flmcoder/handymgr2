@@ -391,7 +391,7 @@ async function getRingCentralAccessToken(): Promise<string> {
   return rcTokenCache.token;
 }
 
-async function buildScopeOptions(scopeUuids: string[]): Promise<ScopeOption[]> {
+export async function buildScopeOptions(scopeUuids: string[]): Promise<ScopeOption[]> {
   const uuids = Array.from(new Set((scopeUuids || []).map((v) => normalizeScopeUuid(v)).filter(Boolean)));
   if (!uuids.length) return [];
   const labelMap: Record<string, string> = {};

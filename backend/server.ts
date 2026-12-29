@@ -10120,6 +10120,86 @@ app.post('/api/device_otp_request', wrapDenoHandler(deviceAuthHandlers.handleDev
 app.post('/api/device_otp_verify', wrapDenoHandler(deviceAuthHandlers.handleDeviceOtpVerify, 'request'));
 app.post('/api/verify_role', wrapDenoHandler(deviceAuthHandlers.handleVerifyRole, 'request'));
 
+/**
+ * Chrome extension credential broker.
+ * Returns AppFolio API credentials + session scope to an authenticated
+ * extension client (valid device token in Authorization header). This lets the
+ * extension call AppFolio directly without storing credentials in the browser.
+ */
+app.get('/api/extension_credentials', async (req: Request, res: Response) => {
+  try {
+    const authHeader = String(req.headers.authorization || '').trim();
+    const deviceToken = authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : String(req.headers['x-device-token'] || '').trim();
+
+    if (!deviceToken) {
+      return res.status(401).json({ ok: false, error: 'Unauthorized — device token required.' });
+    }
+
+    const device = await deviceAuthHandlers.getTrustedDeviceSession(deviceToken);
+    if (!device) {
+      return res.status(401).json({ ok: false, error: 'Invalid or expired device token' });
+    }
+
+    const scopeUuids = Array.from(new Set(
+      (Array.isArray(device.property_group_uuids) ? device.property_group_uuids : [])
+        .map((v: any) => String(v || '').trim())
+        .filter(Boolean)
+    )) as string[];
+
+    let scopeOptions: Array<{ property_group_uuid: string; property_group_name: string }> = [];
+    if (scopeUuids.length) {
+      try {
+        scopeOptions = await deviceAuthHandlers.buildScopeOptions(scopeUuids);
+      } catch {
+        scopeOptions = [];
+      }
+    }
+
+    const reportsClientId = String(
+      process.env.AF_REPORTS_CLIENT_ID ||
+      process.env.AF_V2_CLIENT_ID ||
+      process.env.AF_CLIENT_ID ||
+      process.env.AF_V0_CLIENT_ID ||
+      ''
+    ).trim();
+    const reportsClientSecret = String(
+      process.env.AF_REPORTS_CLIENT_SECRET ||
+      process.env.AF_V2_CLIENT_SECRET ||
+      process.env.AF_CLIENT_SECRET ||
+      process.env.AF_V0_CLIENT_SECRET ||
+      ''
+    ).trim();
+    const developerId = String(process.env.AF_DEVELOPER_ID || process.env.DEV || '').trim();
+    const subdomain = String(process.env.AF_SUBDOMAIN || process.env.AF_VHOST || 'flraz').trim();
+
+    if (!reportsClientId || !reportsClientSecret || !developerId) {
+      return res.status(500).json({ ok: false, error: 'AppFolio credentials not configured on server' });
+    }
+
+    return res.json({
+      ok: true,
+      credentials: {
+        clientId: reportsClientId,
+        clientSecret: reportsClientSecret,
+        developerId,
+        subdomain,
+      },
+      session: {
+        user_name: String(device.user_name || ''),
+        role: String(device.role || 'full'),
+        property_group_uuid: scopeUuids[0] || '',
+        property_group_uuids: scopeUuids,
+        property_groups: scopeOptions.map((o) => ({ uuid: o.property_group_uuid, name: o.property_group_name })),
+      },
+    });
+  } catch (error) {
+    logTunnelError(error, '/api/extension_credentials');
+    res.status(500).json({ ok: false, error: 'Failed to retrieve credentials' });
+  }
+});
+
 function normalizeScopeUuid(value: unknown): string {
   const raw = String(value || '').trim().toLowerCase();
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(raw)
