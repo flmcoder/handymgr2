@@ -4075,6 +4075,79 @@ app.post('/api/webhooks/appfolio', express.raw({ type: '*/*', limit: '2mb' }), a
   }
 });
 
+// Chrome extension webhook event feed. Returns recent AppFolio webhook events
+// (topic, event type, resource id, processing status) so the extension can
+// surface live change notifications without polling AppFolio directly.
+app.get('/api/webapp/feed', async (req: Request, res: Response) => {
+  try {
+    const session = await requireProxySession(req, res);
+    if (!session) return;
+    await ensureWebhookEventsTable();
+
+    const limit = Math.max(1, Math.min(500, Number(req.query.limit) || 50));
+    const offset = Math.max(0, Number(req.query.offset) || 0);
+    const topic = String(req.query.topic || '').trim().toLowerCase();
+    const resourceType = String(req.query.resource_type || '').trim().toLowerCase();
+    const resourceId = String(req.query.resource_id || '').trim();
+    const eventType = String(req.query.event_type || '').trim().toLowerCase();
+    const since = String(req.query.since || '').trim();
+
+    const whereParts: string[] = [];
+    const whereParams: any[] = [];
+    const bind = (value: unknown): string => {
+      whereParams.push(value);
+      return `$${whereParams.length}`;
+    };
+
+    if (topic) whereParts.push(`topic = ${bind(topic)}`);
+    if (resourceType) whereParts.push(`resource_type = ${bind(resourceType)}`);
+    if (resourceId) whereParts.push(`resource_id = ${bind(resourceId)}`);
+    if (eventType) whereParts.push(`event_type = ${bind(eventType)}`);
+    if (since) whereParts.push(`received_at >= ${bind(since)}::timestamptz`);
+
+    const whereSql = whereParts.length ? `where ${whereParts.join(' and ')}` : '';
+
+    const countRows = await queryClient.unsafe(
+      `select count(*)::int as total from webhook_events ${whereSql}`,
+      whereParams,
+    );
+    const total = Number((countRows as any[])[0]?.total || 0) || 0;
+
+    const dataParams = whereParams.slice();
+    const limitBind = `$${dataParams.length + 1}`;
+    const offsetBind = `$${dataParams.length + 2}`;
+    dataParams.push(limit, offset);
+
+    const rows = await queryClient.unsafe(
+      `select id, event_id, topic, event_type, resource_type, resource_id,
+              received_at, processed_at, processing_status, raw_payload
+         from webhook_events
+         ${whereSql}
+         order by received_at desc
+         limit ${limitBind} offset ${offsetBind}`,
+      dataParams,
+    );
+
+    const events = (rows as any[]).map((row) => ({
+      id: Number(row.id),
+      event_id: String(row.event_id || ''),
+      topic: String(row.topic || ''),
+      event_type: String(row.event_type || ''),
+      resource_type: String(row.resource_type || ''),
+      resource_id: String(row.resource_id || ''),
+      received_at: row.received_at ? new Date(row.received_at).toISOString() : '',
+      processed_at: row.processed_at ? new Date(row.processed_at).toISOString() : '',
+      processing_status: String(row.processing_status || ''),
+      payload: row.raw_payload && typeof row.raw_payload === 'object' ? row.raw_payload : {},
+    }));
+
+    res.json({ ok: true, events, count: events.length, total, limit, offset });
+  } catch (error) {
+    logTunnelError(error, '/api/webapp/feed');
+    res.status(500).json({ ok: false, error: String((error as any)?.message || error || 'Webhook feed query failed') });
+  }
+});
+
 function getLegacyAction(req: Request): string {
   return getRootPostAction(req);
 }
@@ -10605,6 +10678,84 @@ app.post('/api/local/pm_users/toggle', async (req: Request, res: Response) => {
   } catch (error) {
     logTunnelError(error, '/api/local/pm_users/toggle');
     res.status(500).json({ ok: false, error: String((error as any)?.message || error || 'Failed to toggle PM user') });
+  }
+});
+
+// Chrome extension admin role management. A full administrator can promote or
+// re-scope a user by updating their trusted-device session role and (optionally)
+// their property-group scope. `user_id` may be a device token, login email, or
+// user name.
+app.post('/api/admin/set_role', async (req: Request, res: Response) => {
+  try {
+    const session = await requireFullAdminSession(req, res);
+    if (!session) return;
+
+    const userId = String(req.body?.user_id || '').trim();
+    const role = String(req.body?.role || '').trim().toLowerCase();
+    const propertyGroupUuid = normalizeScopeUuid(req.body?.property_group_uuid || '');
+
+    if (!userId) {
+      res.status(400).json({ ok: false, error: 'user_id is required' });
+      return;
+    }
+    const validRoles = ['full', 'manager', 'vendors', 'pm_readonly'];
+    if (!validRoles.includes(role)) {
+      res.status(400).json({ ok: false, error: `role must be one of: ${validRoles.join(', ')}` });
+      return;
+    }
+
+    const targetRows = await queryClient.unsafe(
+      `select device_token, user_name, login_email, property_group_uuid
+         from trusted_devices
+        where device_token = $1
+           or lower(coalesce(login_email, '')) = lower($1)
+           or lower(coalesce(user_name, '')) = lower($1)
+        order by coalesce(last_seen_at, created_at) desc nulls last
+        limit 1`,
+      [userId],
+    );
+    const target = (targetRows as any[])[0];
+    if (!target) {
+      res.status(404).json({ ok: false, error: 'User not found' });
+      return;
+    }
+
+    const scopeUuid = propertyGroupUuid || String(target.property_group_uuid || '');
+
+    await queryClient.unsafe(
+      `update trusted_devices
+          set role = $2,
+              property_group_uuid = $3,
+              property_group_uuids = $4
+        where device_token = $1`,
+      [target.device_token, role, scopeUuid, scopeUuid],
+    );
+
+    // Keep the PM account table in sync when the target has a login email.
+    if (target.login_email) {
+      await ensurePmAccountTables().catch(() => {});
+      await queryClient.unsafe(
+        `update pm_proxy_users
+            set roles = $2::jsonb,
+                property_group_uuid = coalesce(nullif($3, ''), property_group_uuid),
+                updated_at = now()
+          where lower(email) = lower($1)`,
+        [target.login_email, JSON.stringify([role]), scopeUuid],
+      ).catch(() => { /* no matching PM account row — non-fatal */ });
+    }
+
+    res.json({
+      ok: true,
+      user: {
+        device_token: String(target.device_token || ''),
+        user_name: String(target.user_name || ''),
+        role,
+        property_group_uuid: scopeUuid,
+      },
+    });
+  } catch (error) {
+    logTunnelError(error, '/api/admin/set_role');
+    res.status(500).json({ ok: false, error: String((error as any)?.message || error || 'Failed to update role') });
   }
 });
 
