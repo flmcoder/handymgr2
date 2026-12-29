@@ -3773,7 +3773,14 @@ function normalizePropertyRow(row: any): Record<string, any> {
   const managementEndReason = String(pickRaw(raw, ['management_end_reason', 'managementEndReason', 'ManagementEndReason']) || '');
   
   const normalized: Record<string, any> = {
-    ...raw,
+    // NOTE: do not spread the full raw_json blob here — the frontend strips it
+    // immediately, and shipping ~4KB/property of AppFolio JSON through the
+    // tunnel made the properties list take 12s+. Only expose the fields the
+    // UI actually reads.
+    property_street2: String(pickRaw(raw, ['property_street2', 'PropertyStreet2']) || ''),
+    SiteManager: pickRaw(raw, ['SiteManager', 'site_manager']) || null,
+    PropertyGroupIds: pickRaw(raw, ['PropertyGroupIds', 'property_group_ids']) || [],
+    property_group_ids: pickRaw(raw, ['PropertyGroupIds', 'property_group_ids']) || [],
     id: String(row?.id || pickRaw(raw, ['property_id', 'id', 'Id']) || ''),
     name: String(row?.name || pickRaw(raw, ['property_name', 'name', 'Name']) || ''),
     address: String(row?.street || pickRaw(raw, ['property_street', 'street', 'Street']) || ''),
@@ -3834,7 +3841,7 @@ function normalizeWorkOrderRow(row: any): Record<string, any> {
     row?.work_order_uuid || pickRaw(raw, ['work_order_uuid', 'v0_uuid', 'UUID', 'uuid']) || '',
   );
   const normalized: Record<string, any> = {
-    ...raw,
+    // (no raw_json spread — keep the list payload small; only the fields the UI reads)
     db_api_id: String(row?.id || pickRaw(raw, ['db_api_id', 'dbApiId', 'UUID', 'Id']) || ''),
     work_order_id: workOrderUuid || String(row?.id || pickRaw(raw, ['work_order_id', 'WorkOrderId', 'Id']) || ''),
     work_order_uuid: workOrderUuid,
@@ -3890,7 +3897,7 @@ async function hydrateWorkOrderProperties(rows: any[]): Promise<any[]> {
 function normalizeUnitRow(row: any): Record<string, any> {
   const raw = (row?.raw_json && typeof row.raw_json === 'object') ? row.raw_json : {};
   const normalized: Record<string, any> = {
-    ...raw,
+    // (no raw_json spread — keep the list payload small; only the fields the UI reads)
     unit_id: String(row?.unit_id || pickRaw(raw, ['unit_id', 'UnitId', 'Id']) || ''),
     property_id: String(row?.property_id || pickRaw(raw, ['property_id', 'PropertyId']) || ''),
     name: String(row?.name || pickRaw(raw, ['name', 'Name', 'unit_name', 'UnitName']) || ''),
