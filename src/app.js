@@ -13821,10 +13821,18 @@ function renderDashboardKPIs() {
     if (currentPropertyGroup) {
       // PROPERTIES is already the server-scoped set; count it directly.
       var propsInGroup = (PROPERTIES || []).length;
+      // Prefer the authoritative scoped totals from the badge endpoint so the
+      // banner reflects the true scope count, not the capped list length.
+      var woCount = (NAV_BADGE_TOTALS_LOADED && NAV_BADGE_TOTALS.work_orders != null)
+        ? NAV_BADGE_TOTALS.work_orders
+        : ((typeof openWOs !== 'undefined' && openWOs) ? openWOs.length : 0);
+      var turnCount = (NAV_BADGE_TOTALS_LOADED && NAV_BADGE_TOTALS.turns != null)
+        ? NAV_BADGE_TOTALS.turns
+        : ((typeof activeTurns !== 'undefined' && activeTurns) ? activeTurns.length : 0);
       fiEl.style.display = '';
       fiEl.className = 'filter-indicator';
       fiEl.innerHTML = '<i class="fas fa-filter"></i> Filtering: <strong>' + escapeHtml(currentPropertyGroup) +
-        '</strong> (' + propsInGroup + ' properties) &mdash; ' + openWOs.length + ' WOs, ' + activeTurns.length + ' turns' +
+        '</strong> (' + propsInGroup + ' properties) &mdash; ' + woCount + ' WOs, ' + turnCount + ' turns' +
         (_accessRole === 'pm_readonly' ? '' : ' <button class="fi-clear" id="fiClearBtn">Clear Filter</button>');
       var clearBtn = document.getElementById('fiClearBtn');
       if (clearBtn) {
