@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import * as schema from './schema';
 import { buildPostgresResilienceOptions, isTransientDbError, withDbRetry } from './dbResiliencePolicy';
 import { ensureDbSshTunnel, getSshDbTunnelTarget, isSshDbTunnelEnabled } from './sshTunnel';
+import { ensureTailscaleBridge, getTailscaleBridgeTarget, isTailscaleEnabled } from './tailscaleBridge';
 
 const SQL_SE = String(process.env.SQL_SE || '').trim();
 const DBI = String(process.env.DBI || process.env.PGHOST || '127.0.0.1').trim();
@@ -23,6 +24,12 @@ type DbConfig = {
 };
 
 function applyTunnelTarget(config: DbConfig): DbConfig {
+  // Tailscale bridge takes precedence over the SSH tunnel when both could apply.
+  const tailscaleTarget = getTailscaleBridgeTarget();
+  if (tailscaleTarget) {
+    return { ...config, host: tailscaleTarget.host, port: tailscaleTarget.port };
+  }
+
   const tunnelTarget = getSshDbTunnelTarget();
   if (!tunnelTarget) {
     return config;
@@ -36,6 +43,14 @@ function applyTunnelTarget(config: DbConfig): DbConfig {
 }
 
 async function resolveDbConfig(): Promise<DbConfig> {
+  if (isTailscaleEnabled()) {
+    try {
+      await ensureTailscaleBridge();
+    } catch (err) {
+      console.error('[db] ⚠️ Tailscale bridge failed to start — DB queries may fail:', String((err as Error).message || err));
+    }
+  }
+
   if (isSshDbTunnelEnabled()) {
     try {
       await ensureDbSshTunnel();
@@ -83,6 +98,7 @@ console.log('[db] PostgreSQL config resolved:', {
   username: dbConfig.username,
   ssl: dbConfig.ssl,
   sshTunnel: isSshDbTunnelEnabled(),
+  tailscale: isTailscaleEnabled(),
 });
 
 export const queryClient = postgres({
