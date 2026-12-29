@@ -116,7 +116,7 @@ export const queryClient = postgres({
   // Safety nets so a runaway query or lock wait fails fast instead of hanging
   // the request (and the frontend) indefinitely.
   connection: {
-    statement_timeout: 30000,          // 30s per statement
+    statement_timeout: 60000,          // 60s per statement (large raw_json payloads through the tunnel are slow)
     lock_timeout: 15000,               // 15s waiting on a lock
     idle_in_transaction_session_timeout: 30000,
   },
