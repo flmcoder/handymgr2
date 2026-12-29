@@ -6633,14 +6633,18 @@ app.get('/api/local/db_search', async (req: Request, res: Response) => {
 app.get('/api/local/badge_counts', async (req: Request, res: Response) => {
   try {
     const scopeIds = getPropertyGroupFilters(req);
-    const snapshot = await readHydratedPayload(badgeSnapshotKey(scopeIds));
+    const snapshot = await readBadgeSnapshot(scopeIds);
     if (snapshot) {
       res.setHeader('x-handymgr-badge-source', 'postgres-snapshot');
       res.json(snapshot);
       return;
     }
-    res.setHeader('x-handymgr-badge-source', 'postgres-miss');
-    res.json(emptyBadgeCountsPayload(scopeIds));
+    // Snapshot missing or stale — compute on demand (deduped per scope) so the
+    // nav badges and dashboard KPIs always show the correct scoped counts, even
+    // before the badge refresh scheduler has completed its first pass.
+    const payload = await computeBadgeCountsWithCoalescing(scopeIds);
+    res.setHeader('x-handymgr-badge-source', 'postgres-on-demand');
+    res.json(payload);
   } catch (error) {
     logTunnelError(error, '/api/local/badge_counts');
     res.status(500).json({ ok: false, error: String((error as any)?.message || error || 'Badge counts failed') });
@@ -6653,6 +6657,98 @@ function badgeSnapshotKey(scopeIds: string[]): string {
 
 function emptyBadgeCountsPayload(scopeIds: string[]): Record<string, unknown> {
   return buildBadgeCountsPayload({ propertyGroupId: scopeIds.join(',') }) as unknown as Record<string, unknown>;
+}
+
+// Badge snapshots are considered stale after this window and recomputed on read.
+const BADGE_SNAPSHOT_TTL_MS = 30 * 60 * 1000;
+const badgeComputeInFlight = new Map<string, Promise<Record<string, unknown>>>();
+
+async function readBadgeSnapshot(scopeIds: string[]): Promise<Record<string, unknown> | null> {
+  const key = badgeSnapshotKey(scopeIds);
+  const rows = await queryClient`
+    select response_json, fetched_at from appfolio_raw_responses
+     where endpoint_key = ${key} and run_id = ${`hydrate:${key}`}
+     order by fetched_at desc limit 1
+  `;
+  const row = (rows as any[])[0];
+  if (!row?.response_json) return null;
+  const ageMs = Date.now() - new Date(row.fetched_at).getTime();
+  if (Number.isFinite(ageMs) && ageMs > BADGE_SNAPSHOT_TTL_MS) return null;
+  return row.response_json as Record<string, unknown>;
+}
+
+async function listPropertyGroupUuids(): Promise<string[]> {
+  const rows = await queryClient`
+    select distinct uuid from appfolio_property_groups
+     where uuid is not null and uuid <> ''
+     order by uuid
+  `;
+  return (rows as any[]).map((row) => String(row.uuid || '')).filter(Boolean);
+}
+
+/** Dedupe concurrent on-demand computations for the same scope. */
+function computeBadgeCountsWithCoalescing(scopeIds: string[]): Promise<Record<string, unknown>> {
+  const key = badgeSnapshotKey(scopeIds);
+  const existing = badgeComputeInFlight.get(key);
+  if (existing) return existing;
+  const promise = computeBadgeCountsPayload(scopeIds)
+    .then(async (payload) => {
+      try { await persistHydratedPayload(key, payload); } catch { /* non-fatal: still return fresh payload */ }
+      return payload;
+    })
+    .finally(() => { badgeComputeInFlight.delete(key); });
+  badgeComputeInFlight.set(key, promise);
+  return promise;
+}
+
+// Fast aggregate-only refresh for the "all" scope and every property-group scope.
+// Runs on its own short cadence, independent of the heavy endpoint sync, so
+// nav badges stay fresh even when the full sync is still running or throttled.
+async function refreshBadgeSnapshots(): Promise<number> {
+  const scopes: string[][] = [[]];
+  try {
+    const uuids = await listPropertyGroupUuids();
+    for (const uuid of uuids) scopes.push([uuid]);
+  } catch (error) {
+    console.warn('[badge] property-group enumeration failed:', String((error as any)?.message || error));
+  }
+  let persisted = 0;
+  // Sequential to avoid saturating the tunnel with concurrent aggregate scans.
+  for (const scopeIds of scopes) {
+    try {
+      const payload = await computeBadgeCountsPayload(scopeIds);
+      await persistHydratedPayload(badgeSnapshotKey(scopeIds), payload);
+      persisted += 1;
+    } catch (error) {
+      console.warn('[badge] compute failed for scope', JSON.stringify(scopeIds), String((error as any)?.message || error));
+    }
+  }
+  return persisted;
+}
+
+// Dedicated badge refresh on a short cadence, fully independent of the heavy
+// endpoint sync (which can be throttled/timing out). Keeps nav badges and
+// dashboard KPIs correct for the "all" scope and every property-group scope.
+function startBadgeRefreshScheduler(): void {
+  const enabled = !/^(0|false|no|off)$/i.test(String(process.env.BADGE_REFRESH_ENABLED || 'true').trim());
+  if (!enabled) return;
+  const intervalMinutes = Math.max(3, Number(process.env.BADGE_REFRESH_INTERVAL_MINUTES || '15') || 15);
+  let inFlight = false;
+  const run = async () => {
+    if (inFlight) return;
+    inFlight = true;
+    try {
+      const persisted = await refreshBadgeSnapshots();
+      console.log(`[server:badge-refresh] persisted ${persisted} scope snapshots`);
+    } catch (error) {
+      console.warn('[server:badge-refresh] failed:', String((error as any)?.message || error));
+    } finally {
+      inFlight = false;
+    }
+  };
+  void run();
+  setInterval(() => { void run(); }, intervalMinutes * 60 * 1000);
+  console.log('[server:badge-refresh] enabled', { intervalMinutes });
 }
 
 // Runs the badge aggregates for one scope; called by the scheduler, never by a request.
@@ -11216,7 +11312,7 @@ function startRecurringSyncScheduler(): void {
       );
       const hydration = await runFrontendHydration();
       console.log('[server:sync-scheduler] frontend hydration', hydration);
-      await persistHydratedPayload(badgeSnapshotKey([]), await computeBadgeCountsPayload([]));
+      await refreshBadgeSnapshots();
       syncSchedulerState.lastTickFinishedAt = new Date().toISOString();
     } finally {
       tickInFlight = false;
@@ -11390,6 +11486,7 @@ app.listen(PORT, HOST, () => {
       const { failInterruptedRuns } = await import('./sync/runStore.ts');
       await failInterruptedRuns(processStartedAt);
       startRecurringSyncScheduler();
+      startBadgeRefreshScheduler();
       startMutationOutboxDrain();
     } catch (error) {
       console.error('[server] Startup schema repair failed; sync scheduler not started:', String((error as any)?.message || error));
