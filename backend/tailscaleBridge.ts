@@ -13,14 +13,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
-import { createRequire } from 'node:module';
-
-const require = createRequire(import.meta.url);
-const { SocksClient } = require('socks') as {
-  SocksClient: {
-    createConnection(opts: unknown): Promise<{ socket: net.Socket }>;
-  };
-};
 
 type TailscaleConfig = {
   authKey: string;
@@ -98,21 +90,7 @@ function installExitHooks(): void {
 
 async function startBridge(config: TailscaleConfig): Promise<void> {
   bridgeServer = net.createServer((localSocket: net.Socket) => {
-    SocksClient.createConnection({
-      proxy: { host: '127.0.0.1', port: config.socksPort, type: 5 },
-      command: 'connect',
-      destination: { host: config.dbHost, port: config.dbPort },
-    })
-      .then((info) => {
-        localSocket.pipe(info.socket);
-        info.socket.pipe(localSocket);
-        localSocket.on('error', () => info.socket.destroy());
-        info.socket.on('error', () => localSocket.destroy());
-      })
-      .catch((err: any) => {
-        console.error('[tailscale] bridge connect failed:', String(err?.message || err));
-        localSocket.destroy();
-      });
+    connectViaSocks5(localSocket, config);
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -120,6 +98,95 @@ async function startBridge(config: TailscaleConfig): Promise<void> {
     bridgeServer!.listen(config.localPort, '127.0.0.1', () => resolve());
   });
   console.log(`[tailscale] TCP bridge ready: 127.0.0.1:${config.localPort} -> ${config.dbHost}:${config.dbPort} (via SOCKS5)`);
+}
+
+/**
+ * Minimal SOCKS5 CONNECT client (no auth). We control the exact handshake
+ * bytes because Tailscale's userspace SOCKS5 proxy rejects anything other
+ * than a strict SOCKS5 greeting.
+ */
+function connectViaSocks5(localSocket: net.Socket, config: TailscaleConfig): void {
+  const proxySocket = net.createConnection({ host: '127.0.0.1', port: config.socksPort });
+
+  let stage: 0 | 1 = 0; // 0 = awaiting method selection, 1 = awaiting CONNECT reply
+  let buf = Buffer.alloc(0);
+
+  const cleanup = () => {
+    proxySocket.destroy();
+    localSocket.destroy();
+  };
+
+  const onData = (chunk: Buffer) => {
+    buf = Buffer.concat([buf, chunk]);
+
+    if (stage === 0) {
+      if (buf.length < 2) return;
+      if (buf[0] !== 0x05 || buf[1] !== 0x00) {
+        console.error('[tailscale] SOCKS5 greeting rejected:', buf.subarray(0, 2).toString('hex'));
+        cleanup();
+        return;
+      }
+      buf = buf.subarray(2);
+      stage = 1;
+      proxySocket.write(buildSocks5ConnectRequest(config.dbHost, config.dbPort));
+      return;
+    }
+
+    // stage === 1: CONNECT reply (VERSION, REP, RSV, ATYP, BND.ADDR, BND.PORT)
+    if (buf.length < 4) return;
+    const rep = buf[1];
+    const atyp = buf[3];
+    if (rep !== 0x00) {
+      console.error('[tailscale] SOCKS5 CONNECT failed, REP=' + rep);
+      cleanup();
+      return;
+    }
+    let addrLen = 0;
+    if (atyp === 0x01) addrLen = 4;       // IPv4
+    else if (atyp === 0x04) addrLen = 16; // IPv6
+    else if (atyp === 0x03) {
+      if (buf.length < 5) return;
+      addrLen = buf[4] + 1;               // domain: 1-byte len + bytes
+    }
+    const total = 4 + addrLen + 2;
+    if (buf.length < total) return;
+
+    // Success — tunnel raw Postgres traffic through the proxy socket.
+    proxySocket.removeListener('data', onData);
+    localSocket.pipe(proxySocket);
+    proxySocket.pipe(localSocket);
+    localSocket.on('error', () => proxySocket.destroy());
+    proxySocket.on('error', () => localSocket.destroy());
+  };
+
+  proxySocket.on('data', onData);
+  proxySocket.once('error', (err: any) => {
+    console.error('[tailscale] proxy socket error:', String(err?.message || err));
+    cleanup();
+  });
+  localSocket.once('error', () => proxySocket.destroy());
+  localSocket.once('close', () => proxySocket.destroy());
+
+  proxySocket.once('connect', () => {
+    // Greeting: version 5, 1 auth method, no-auth (0x00)
+    proxySocket.write(Buffer.from([0x05, 0x01, 0x00]));
+  });
+}
+
+function buildSocks5ConnectRequest(host: string, port: number): Buffer {
+  const parts: Buffer[] = [];
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+    parts.push(Buffer.from([0x05, 0x01, 0x00, 0x01])); // version, CONNECT, reserved, ATYP=IPv4
+    parts.push(Buffer.from(host.split('.').map((n) => parseInt(n, 10))));
+  } else {
+    const hostBuf = Buffer.from(host, 'utf8');
+    parts.push(Buffer.from([0x05, 0x01, 0x00, 0x03, hostBuf.length])); // version, CONNECT, reserved, ATYP=domain, len
+    parts.push(hostBuf);
+  }
+  const portBuf = Buffer.alloc(2);
+  portBuf.writeUInt16BE(port, 0);
+  parts.push(portBuf);
+  return Buffer.concat(parts);
 }
 
 async function startTailscale(config: TailscaleConfig): Promise<void> {
