@@ -20748,6 +20748,8 @@ async function loadClosedTurns() {
 
 async function fetchUnitTurnHistory() {
   try {
+    // Proxy may not be configured yet during early boot; skip silently.
+    if (!API_PROXY) return;
     var data = await proxyAction('unit_turns_history', { days: '540', limit: '300' });
     if (data && data.ok && Array.isArray(data.results)) {
       UNIT_TURN_HISTORY = data.results;

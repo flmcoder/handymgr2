@@ -153,6 +153,12 @@ function connectViaSocks5(localSocket: net.Socket, config: TailscaleConfig): voi
 
     // Success — tunnel raw Postgres traffic through the proxy socket.
     proxySocket.removeListener('data', onData);
+    // Forward any bytes that arrived in the same TCP segment as the CONNECT
+    // reply (e.g. the first Postgres protocol bytes) before piping, otherwise
+    // they are dropped and the client hangs waiting for a response.
+    if (buf.length > total) {
+      localSocket.write(buf.subarray(total));
+    }
     localSocket.pipe(proxySocket);
     proxySocket.pipe(localSocket);
     localSocket.on('error', () => proxySocket.destroy());
