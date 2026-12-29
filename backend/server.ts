@@ -25,6 +25,7 @@ import { filterBillsForPropertyScope, normalizeRequestedScopeIds, resolveBillSco
 import { enforceScopedSession } from './scopedSessionGuard';
 import { isClientAbortError } from './requestErrorPolicy';
 import { splitSqlStatements } from './sqlMigrationPolicy';
+import { isTransientDbError, withDbRetry } from './dbResiliencePolicy';
 import { buildRequestedSyncEndpoints, runSequentially } from './syncSchedulerPolicy';
 import { formatSyncSummaryLine, shouldLogSyncSummary } from './logNoisePolicy';
 import {
@@ -899,9 +900,30 @@ async function applySyncDriftMigration(): Promise<void> {
 
 async function applyPropertyNumberNormalizedMigration(): Promise<void> {
   if (propertyNumberNormalizedApplied) return;
-  const count = await runMigrationFile('2026-12-29_property_number_normalized.sql');
+  const rawSql = await readFile(new URL('../db/migrations/2026-12-29_property_number_normalized.sql', import.meta.url), 'utf8');
+  const statements = splitSqlStatements(rawSql);
+  // The ALTER TABLE needs an ACCESS EXCLUSIVE lock, which conflicts with any
+  // in-flight SELECT on appfolio_properties (the slow scoped grids/turns we're
+  // fixing here). Those queries time out at 60s, so retry the migration on
+  // lock_not_available (55P03) with backoff instead of failing the whole boot.
+  for (const statement of statements) {
+    await withDbRetry(
+      () => queryClient.unsafe(statement),
+      {
+        label: 'property_number migration',
+        attempts: 8,
+        baseMs: 2000,
+        maxMs: 15000,
+        isRetryable: (error) => String((error as any)?.code ?? '') === '55P03' || isTransientDbError(error),
+        onRetry: ({ attempt, delayMs, error }) => console.warn(
+          `[server:migration] property_number normalization waiting for lock (attempt ${attempt}, retry in ${delayMs}ms):`,
+          String((error as any)?.message || error),
+        ),
+      },
+    );
+  }
   propertyNumberNormalizedApplied = true;
-  console.log(`[server:migration] applied property_number normalization (${count} statements)`);
+  console.log(`[server:migration] applied property_number normalization (${statements.length} statements)`);
 }
 
 async function ensureReportLatencyPolicyTable(): Promise<void> {
