@@ -2694,18 +2694,8 @@ async function refreshDispatchQueue(params: Record<string, string>): Promise<any
         coalesce(g.manual_score_override, false) as manual_score_override,
         coalesce(g.updated_at, u.cached_at, now()) as updated_at,
         coalesce(u.appfolio_active, true) as appfolio_active
-      from appfolio_users u
-      full outer join tech_grades g on g.tech_id = u.tech_id
-      where u.tech_id is null
-        or g.tech_id is not null
-        or lower(replace(coalesce(u.user_role, ''), '_', ' ')) like '%maintenance tech%'
-        or lower(replace(coalesce(u.user_role, ''), '_', ' ')) = 'maintenance technician'
-        or lower(replace(coalesce(u.user_role, ''), '_', ' ')) in ('technician', 'tech')
-        or lower(replace(coalesce(u.user_role, ''), '_', ' ')) like '%service tech%'
-        or lower(replace(coalesce(u.user_role, ''), '_', ' ')) like '%maintenance supervisor%'
-        or lower(replace(coalesce(u.user_role, ''), '_', ' ')) like '%make ready%'
-        or lower(replace(coalesce(u.user_role, ''), '_', ' ')) like '%turnover%'
-        or lower(replace(coalesce(u.user_role, ''), '_', ' ')) like '%handyman%'
+      from tech_grades g
+      left join appfolio_users u on u.tech_id = g.tech_id
     )
     select *
     from roster_baseline

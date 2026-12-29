@@ -113,6 +113,13 @@ export const queryClient = postgres({
   // Swallow non-critical schema notices (e.g. 42P07 "relation already exists")
   // emitted by idempotent migrations on every server restart.
   onnotice: () => {},
+  // Safety nets so a runaway query or lock wait fails fast instead of hanging
+  // the request (and the frontend) indefinitely.
+  connection: {
+    statement_timeout: 30000,          // 30s per statement
+    lock_timeout: 15000,               // 15s waiting on a lock
+    idle_in_transaction_session_timeout: 30000,
+  },
 });
 
 export const db = drizzle(queryClient, { schema });
