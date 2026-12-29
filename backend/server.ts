@@ -10406,6 +10406,8 @@ app.get('/api/extension_credentials', async (req: Request, res: Response) => {
       process.env.AF_V2_CLIENT_ID ||
       process.env.AF_CLIENT_ID ||
       process.env.AF_V0_CLIENT_ID ||
+      process.env.AF_V0_CLIENT_ID_store ||
+      process.env.GUI_MANAGER_ID ||
       ''
     ).trim();
     const reportsClientSecret = String(
@@ -10413,10 +10415,12 @@ app.get('/api/extension_credentials', async (req: Request, res: Response) => {
       process.env.AF_V2_CLIENT_SECRET ||
       process.env.AF_CLIENT_SECRET ||
       process.env.AF_V0_CLIENT_SECRET ||
+      process.env.AF_V0_CLIENT_SECRET_store ||
+      process.env.GUI_MANAGER_PW ||
       ''
     ).trim();
     const developerId = String(process.env.AF_DEVELOPER_ID || process.env.DEV || '').trim();
-    const subdomain = String(process.env.AF_SUBDOMAIN || process.env.AF_VHOST || 'flraz').trim();
+    const subdomain = String(process.env.AF_SUBDOMAIN || process.env.AF_VHOST || process.env.APPFOLIO_SUBDOMAIN || 'flraz').trim();
 
     if (!reportsClientId || !reportsClientSecret || !developerId) {
       return res.status(500).json({ ok: false, error: 'AppFolio credentials not configured on server' });
