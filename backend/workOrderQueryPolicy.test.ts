@@ -271,7 +271,7 @@ test('work-order endpoint serializes lifecycle dates and property fallback keeps
   const propertiesEnd = source.indexOf("app.get('/api/local/", propertiesStart + 1);
   const propertiesRoute = source.slice(propertiesStart, propertiesEnd);
   assert.match(propertiesRoute, /code === '42P01'/);
-  assert.match(propertiesRoute, /raw_json->'PropertyGroupIds'\s*\?\|\s*\(\$\{scopeIds\}::text\[\]\)/);
+  assert.match(propertiesRoute, /raw_json->'PropertyGroupIds'\s*\?\|\s*\(\$1::text\[\]\)/);
 });
 
 test('active status scope matches the dashboard open filter and qualifies the column', () => {

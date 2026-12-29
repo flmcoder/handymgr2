@@ -53,7 +53,7 @@ export function buildWorkOrdersAnalyticsQuery(scopeIds: string[]): { sql: string
 }
 
 const OCC_SCOPE_JOIN = (scope: boolean): string => scope
-  ? `join appfolio_properties p on p.raw_json->>'Link' = 'https://flraz.appfolio.com/properties/' || occ.property_id
+  ? `join appfolio_properties p on p.property_number = occ.property_id
      and p.raw_json->'PropertyGroupIds' ?| ($1::text[])`
   : '';
 

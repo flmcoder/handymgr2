@@ -11,8 +11,8 @@ test('Tenant Directory and upcoming move-outs use AppFolio numeric property iden
 
   assert.match(tenantRoute, /tenantDirectoryPropertyMatchSql\('p', 't\.property_id'\)/);
   assert.match(moveoutRoute, /tenantDirectoryPropertyMatchSql\('p', 't\.property_id'\)/);
-  assert.match(tenantDirectoryPropertyMatchSql(), /raw_json ->> 'PropertyId'/);
-  assert.match(tenantDirectoryPropertyMatchSql(), /raw_json ->> 'Link'/);
+  assert.match(tenantDirectoryPropertyMatchSql(), /p\.id = t\.property_id/);
+  assert.match(tenantDirectoryPropertyMatchSql(), /p\.property_number = t\.property_id/);
 });
 
 test('upcoming move-outs and turn work orders project nullable canonical property-group UUIDs', async () => {

@@ -715,7 +715,7 @@ async function resolveAccessibleWorkOrder(req: Request, workOrderRef: string): P
         )
         or exists (
           select 1 from appfolio_properties property
-          where property.raw_json->>'Link' = 'https://flraz.appfolio.com/properties/' || wo.property_id
+          where property.property_number = wo.property_id
             and property.raw_json->'PropertyGroupIds' ?| $3::text[]
         )
       )
@@ -865,6 +865,7 @@ let propertyGroupsTableEnsured = false;
 let syncDriftMigrationApplied = false;
 let workOrderCreatedAtBackfillApplied = false;
 let workOrderV0ColumnsRepairApplied = false;
+let propertyNumberNormalizedApplied = false;
 
 async function runMigrationFile(fileName: string): Promise<number> {
   const rawSql = await readFile(new URL(`../db/migrations/${fileName}`, import.meta.url), 'utf8');
@@ -894,6 +895,13 @@ async function applySyncDriftMigration(): Promise<void> {
   const count = await runMigrationFile('2026-08-30_postgres_v2_sync_drift_repair.sql');
   syncDriftMigrationApplied = true;
   console.log(`[server:migration] applied v2 sync drift repair (${count} statements)`);
+}
+
+async function applyPropertyNumberNormalizedMigration(): Promise<void> {
+  if (propertyNumberNormalizedApplied) return;
+  const count = await runMigrationFile('2026-12-29_property_number_normalized.sql');
+  propertyNumberNormalizedApplied = true;
+  console.log(`[server:migration] applied property_number normalization (${count} statements)`);
 }
 
 async function ensureReportLatencyPolicyTable(): Promise<void> {
@@ -6374,7 +6382,7 @@ app.get('/api/local/work_orders', async (req: Request, res: Response) => {
                select 1 from appfolio_properties search_property
                where (
                  search_property.id = wo.property_id
-                 or search_property.raw_json->>'Link' = 'https://flraz.appfolio.com/properties/' || wo.property_id
+                 or search_property.property_number = wo.property_id
                )
                and coalesce(search_property.name, '') ilike $1 escape '!'
              )
@@ -6396,7 +6404,7 @@ app.get('/api/local/work_orders', async (req: Request, res: Response) => {
                )
                or exists (
                  select 1 from appfolio_properties scope_property
-                 where scope_property.raw_json->>'Link' = 'https://flraz.appfolio.com/properties/' || wo.property_id
+                 where scope_property.property_number = wo.property_id
                    and scope_property.raw_json->'PropertyGroupIds' ?| $2::text[]
                )
              ), false) as can_open,
@@ -6405,7 +6413,7 @@ app.get('/api/local/work_orders', async (req: Request, res: Response) => {
                  select property.name
                  from appfolio_properties property
                  where property.id = wo.property_id
-                    or property.raw_json->>'Link' = 'https://flraz.appfolio.com/properties/' || wo.property_id
+                    or property.property_number = wo.property_id
                  order by case when property.id = wo.property_id then 0 else 1 end
                  limit 1
                ),
@@ -6429,7 +6437,7 @@ app.get('/api/local/work_orders', async (req: Request, res: Response) => {
                    select 1 from appfolio_properties property
                    where (
                      property.id = wo.property_id
-                     or property.raw_json->>'Link' = 'https://flraz.appfolio.com/properties/' || wo.property_id
+                     or property.property_number = wo.property_id
                    )
                    and (
                      property.raw_json->'PropertyGroupIds' ? property_group.id
@@ -6659,7 +6667,7 @@ async function computeBadgeCountsPayload(scopeIds: string[]): Promise<Record<str
       select count(*)::int as total
       from appfolio_tenant_directory occ
       ${scope
-        ? `join appfolio_properties p on p.raw_json->>'Link' = 'https://flraz.appfolio.com/properties/' || occ.property_id
+        ? `join appfolio_properties p on p.property_number = occ.property_id
           and p.raw_json->'PropertyGroupIds' ?| ($1::text[])`
         : ''}
       left join lateral (
@@ -9431,7 +9439,7 @@ app.get('/api/local/inspections', async (req: Request, res: Response) => {
           -- singular property_group_id column blanked every scoped grid
           -- while the badge still counted rows.
           inner join appfolio_properties p
-            on p.raw_json->>'Link' = 'https://flraz.appfolio.com/properties/' || i.property_id::text
+            on p.property_number = i.property_id::text
             and p.raw_json->'PropertyGroupIds' ?| (${scopeIds}::text[])
           left join appfolio_units u on u.unit_id = i.unit_id
           order by coalesce(i.last_inspection_date, i.cached_at) desc, coalesce(i.property_name, p.name) asc, coalesce(i.unit_name, u.name) asc
@@ -9758,7 +9766,7 @@ app.get('/api/local/vacancies', async (req: Request, res: Response) => {
           p.property_group_id,
           p.raw_json
         from appfolio_unit_vacancies v
-        join appfolio_properties p on p.raw_json->>'Link' = 'https://flraz.appfolio.com/properties/' || v.property_id
+        join appfolio_properties p on p.property_number = v.property_id
         left join appfolio_units u on u.unit_id = v.unit_id
         where p.raw_json->'PropertyGroupIds' ?| (${scopeIds}::text[])
         order by coalesce(v.vacant_from, v.cached_at) asc, coalesce(v.property_name, p.name) asc, coalesce(v.unit_name, u.name) asc
@@ -9829,7 +9837,7 @@ app.get('/api/local/property_performance', async (req: Request, res: Response) =
         with vacancy_counts as (
           select p2.id as property_id, count(*)::integer as vacant_units
           from appfolio_unit_vacancies v
-          join appfolio_properties p2 on p2.raw_json->>'Link' = 'https://flraz.appfolio.com/properties/' || v.property_id
+          join appfolio_properties p2 on p2.property_number = v.property_id
           group by p2.id
         )
         select
@@ -9857,7 +9865,7 @@ app.get('/api/local/property_performance', async (req: Request, res: Response) =
         with vacancy_counts as (
           select p2.id as property_id, count(*)::integer as vacant_units
           from appfolio_unit_vacancies v
-          join appfolio_properties p2 on p2.raw_json->>'Link' = 'https://flraz.appfolio.com/properties/' || v.property_id
+          join appfolio_properties p2 on p2.property_number = v.property_id
           group by p2.id
         )
         select
@@ -11353,6 +11361,7 @@ app.listen(PORT, HOST, () => {
       await applySyncDriftMigration();
       await applyWorkOrderV0ColumnsRepair();
       await applyWorkOrderCreatedAtBackfill();
+      await applyPropertyNumberNormalizedMigration();
       await ensurePropertyGroupsTable();
       await ensureBillsTable();
       await ensureClosureCandidatesTable();

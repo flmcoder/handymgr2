@@ -37,11 +37,11 @@ test('inspections analytics encodes the missing move-in definition', () => {
   assert.match(sql, /by_property/);
 });
 
-test('inspections analytics scopes through the numeric link and group array', () => {
+test('inspections analytics scopes through the normalized numeric property id and group array', () => {
   const scope = 'bee73529-9eca-11ee-8b51-02167481f3bc';
   const { sql, params } = buildInspectionsAnalyticsQuery([scope, 'other-group']);
   assert.deepEqual(params, [[scope, 'other-group']]);
-  assert.match(sql, /raw_json->>'Link'/);
+  assert.match(sql, /p\.property_number = occ\.property_id/);
   assert.match(sql, /PropertyGroupIds'\s*\?\|\s*\(\$1::text\[\]\)/);
 });
 

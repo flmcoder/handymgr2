@@ -96,10 +96,9 @@ test('ACTIVE_INSPECTION_RESIDENT_FILTER includes current residents only', () => 
   assert.doesNotMatch(ACTIVE_INSPECTION_RESIDENT_FILTER, /last_inspection_date/);
 });
 
-test('PROPERTY_IDENTITY_MATCH_FILTER bridges canonical and raw AppFolio property identifiers', () => {
+test('PROPERTY_IDENTITY_MATCH_FILTER bridges canonical UUID id and normalized numeric id', () => {
   assert.match(PROPERTY_IDENTITY_MATCH_FILTER, /p\.id = source_property_id/);
-  assert.match(PROPERTY_IDENTITY_MATCH_FILTER, /raw_json/);
-  assert.match(PROPERTY_IDENTITY_MATCH_FILTER, /PropertyId/);
+  assert.match(PROPERTY_IDENTITY_MATCH_FILTER, /p\.property_number = source_property_id/);
 });
 
 test('property-group scope helpers include direct and raw membership bridges', () => {

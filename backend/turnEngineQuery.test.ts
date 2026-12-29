@@ -23,7 +23,7 @@ test('native and shadow turns carry canonical property-group UUIDs through the r
   const routeEnd = source.indexOf("app.get('/api/local/turns'", routeStart);
   const route = source.slice(routeStart, routeEnd);
 
-  assert.match(tenantDirectoryPropertyMatchSql('p', 'd.property_id'), /raw_json ->> 'PropertyId'/);
+  assert.match(tenantDirectoryPropertyMatchSql('p', 'd.property_id'), /p\.property_number = d\.property_id/);
   assert.match(TURN_ENGINE_SQL, /left join appfolio_properties p on \(\s*p\.id = d\.property_id/i);
   assert.match(TURN_ENGINE_SQL, /left join appfolio_properties p on \(\s*p\.id = td\.property_id/i);
   assert.match(TURN_ENGINE_SQL, /left join appfolio_property_groups pg on pg\.uuid = p\.property_group_id or pg\.id = p\.property_group_id/i);

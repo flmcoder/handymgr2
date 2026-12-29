@@ -53,12 +53,7 @@ export const ACTIVE_INSPECTION_RESIDENT_FILTER = `(
 
 export const PROPERTY_IDENTITY_MATCH_FILTER = `(
   p.id = source_property_id
-  or coalesce(
-    p.raw_json ->> 'PropertyId',
-    p.raw_json ->> 'property_id',
-    p.raw_json ->> 'Id',
-    p.raw_json ->> 'id'
-  ) = source_property_id
+  or p.property_number = source_property_id
 )`;
 
 /**
@@ -93,7 +88,7 @@ export function buildWorkOrderPropertyGroupScopeSql(
     or exists (
       select 1
       from appfolio_properties scope_property
-      where scope_property.raw_json->>'Link' = 'https://flraz.appfolio.com/properties/' || ${workOrderAlias}.property_id
+      where scope_property.property_number = ${workOrderAlias}.property_id
         and scope_property.raw_json->'PropertyGroupIds' ?| (${scopeParam}::text[])
     )
   )`;

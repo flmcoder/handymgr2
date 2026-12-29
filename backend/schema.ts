@@ -17,6 +17,7 @@ export const appfolioProperties = pgTable(
     id: text('id').primaryKey(),
     name: text('name').notNull(),
     propertyGroupId: text('property_group_id'),
+    propertyNumber: text('property_number'),
     street: text('street'),
     city: text('city'),
     state: text('state'),
@@ -28,6 +29,7 @@ export const appfolioProperties = pgTable(
   (table) => ({
     groupIdx: index('appfolio_properties_group_idx').on(table.propertyGroupId),
     nameIdx: index('appfolio_properties_name_idx').on(table.name),
+    propertyNumberIdx: index('appfolio_properties_property_number_idx').on(table.propertyNumber),
   }),
 );
 

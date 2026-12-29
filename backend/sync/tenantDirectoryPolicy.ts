@@ -33,16 +33,15 @@ export function normalizeTenantDirectoryRow(row: Record<string, unknown>): Norma
   };
 }
 
-/** Match a property by either its canonical database ID or AppFolio source ID. */
+/**
+ * Match a property by either its canonical database UUID (appfolio_properties.id)
+ * or the numeric AppFolio property id (appfolio_properties.property_number, the
+ * tail of raw_json->>'Link'). Both columns are indexed, so this join probes an
+ * index instead of scanning raw_json with a regex per row.
+ */
 export function tenantDirectoryPropertyMatchSql(propertyAlias = 'p', sourceIdExpr = 't.property_id'): string {
   return `(
     ${propertyAlias}.id = ${sourceIdExpr}
-    or coalesce(
-      ${propertyAlias}.raw_json ->> 'PropertyId',
-      ${propertyAlias}.raw_json ->> 'property_id',
-      ${propertyAlias}.raw_json ->> 'Id',
-      ${propertyAlias}.raw_json ->> 'id'
-    ) = ${sourceIdExpr}
-    or regexp_replace(coalesce(${propertyAlias}.raw_json ->> 'Link', ''), '^.*/properties/', '') = ${sourceIdExpr}
+    or ${propertyAlias}.property_number = ${sourceIdExpr}
   )`;
 }

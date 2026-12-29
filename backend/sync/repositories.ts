@@ -132,6 +132,23 @@ function isUuidLike(value: unknown): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(s);
 }
 
+/**
+ * Extract the numeric AppFolio property id (the tail of the Link URL, e.g.
+ * 'https://flraz.appfolio.com/properties/6349' -> '6349'). This is the id the
+ * tenant directory / inspections / turns / vacancies carry, in contrast to the
+ * UUID stored in appfolio_properties.id.
+ */
+function extractPropertyNumber(row: any): string | null {
+  const link = asStr(row?.Link ?? row?.link);
+  if (link) {
+    const match = /\/properties\/([0-9]+)/.exec(link);
+    if (match) return match[1];
+  }
+  const pid = asStr(row?.PropertyId ?? row?.property_id);
+  if (pid && /^[0-9]+$/.test(pid)) return pid;
+  return null;
+}
+
 function reportRowKey(row: any, keys: string[], fallbackParts: Array<unknown>): string {
   for (const key of keys) {
     const candidate = asStr(row?.[key]);
@@ -308,6 +325,7 @@ export async function upsertProperties(rows: any[]): Promise<UpsertResult> {
       id,
       name: asStr(row.Name || row.PropertyName || row.property_name) ?? id,
       propertyGroupId: groupInfo.canonicalGroupKey,
+      propertyNumber: extractPropertyNumber(row),
       street: asStr(row.Address1 || row.StreetAddress || row.address),
       city: asStr(row.City || row.city),
       state: asStr(row.State || row.state),
@@ -333,6 +351,7 @@ export async function upsertProperties(rows: any[]): Promise<UpsertResult> {
         set: {
           name: sql`CASE WHEN ${appfolioProperties.rawJson}->>'_hash' = ${hash} THEN ${appfolioProperties.name} ELSE EXCLUDED.name END`,
           propertyGroupId: sql`EXCLUDED.property_group_id`,
+          propertyNumber: sql`EXCLUDED.property_number`,
           street: sql`EXCLUDED.street`,
           city: sql`EXCLUDED.city`,
           state: sql`EXCLUDED.state`,

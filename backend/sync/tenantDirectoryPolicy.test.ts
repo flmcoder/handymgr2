@@ -56,9 +56,8 @@ test('does not fabricate unit IDs from display labels and ignores blank aliases'
   });
 });
 
-test('property identity join matches UUID, raw AppFolio ID, and Link-derived ID', () => {
+test('property identity join matches canonical UUID id or normalized numeric id', () => {
   const sql = tenantDirectoryPropertyMatchSql();
   assert.match(sql, /p\.id = t\.property_id/);
-  assert.match(sql, /raw_json ->> 'PropertyId'/);
-  assert.match(sql, /regexp_replace[\s\S]*raw_json ->> 'Link'/);
+  assert.match(sql, /p\.property_number = t\.property_id/);
 });
