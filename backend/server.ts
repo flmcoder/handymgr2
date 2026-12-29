@@ -11229,7 +11229,7 @@ function startRecurringSyncScheduler(): void {
   syncSchedulerState.enabled = enabled;
   if (!enabled) return;
 
-  const intervalMinutes = Math.max(5, Number(process.env.SYNC_SCHEDULER_INTERVAL_MINUTES || '30') || 30);
+  const intervalMinutes = Math.max(5, Number(process.env.SYNC_SCHEDULER_INTERVAL_MINUTES || '15') || 15);
   const defaultEndpoints = [
     'v0:properties',
     'v0:property_groups',
