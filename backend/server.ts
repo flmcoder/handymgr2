@@ -3809,7 +3809,6 @@ function normalizePropertyRow(row: any): Record<string, any> {
     property_street2: String(pickRaw(raw, ['property_street2', 'PropertyStreet2']) || ''),
     SiteManager: pickRaw(raw, ['SiteManager', 'site_manager']) || null,
     PropertyGroupIds: pickRaw(raw, ['PropertyGroupIds', 'property_group_ids']) || [],
-    property_group_ids: pickRaw(raw, ['PropertyGroupIds', 'property_group_ids']) || [],
     id: String(row?.id || pickRaw(raw, ['property_id', 'id', 'Id']) || ''),
     name: String(row?.name || pickRaw(raw, ['property_name', 'name', 'Name']) || ''),
     address: String(row?.street || pickRaw(raw, ['property_street', 'street', 'Street']) || ''),
@@ -7530,7 +7529,6 @@ app.get('/api/local/properties', async (req: Request, res: Response) => {
           from appfolio_properties p
           left join appfolio_property_groups g
             on g.uuid = p.property_group_id
-            or g.id = p.property_group_id
          where (
            p.property_group_id = ANY($1::text[])
            or p.raw_json->'PropertyGroupIds' ?| ($1::text[])
@@ -7553,7 +7551,6 @@ app.get('/api/local/properties', async (req: Request, res: Response) => {
           from appfolio_properties p
           left join appfolio_property_groups g
             on g.uuid = p.property_group_id
-            or g.id = p.property_group_id
           order by p.name asc
           limit $1
         `, [limit]);
