@@ -227,7 +227,6 @@ async function startTailscale(config: TailscaleConfig): Promise<void> {
         `--socket=${config.socketPath}`,
         'up',
         `--auth-key=${config.authKey}`,
-        '--ephemeral',
         `--hostname=${config.hostname}`,
         '--accept-dns=false',
       ],
