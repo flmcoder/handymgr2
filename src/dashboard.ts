@@ -1567,7 +1567,7 @@ async function fetchAndRenderDashboardData(): Promise<void> {
           else if (status.includes('vacant')) counts['Vacant Unrented']++;
         }
         const data = Object.entries(counts).map(([name, value]) => ({ name, value })).filter((d) => d.value > 0);
-        chartOccupancy.setOption((window as any).buildOccupancyDonutOption(data));
+        chartOccupancy.setOption((window as any).buildOccupancyDonutOption(data), true);
         const meta = document.getElementById('dashOccupancyMeta');
         if (meta) meta.textContent = `Total: ${rows.length} units`;
       }
@@ -1605,7 +1605,7 @@ async function fetchAndRenderDashboardData(): Promise<void> {
         }
         const labels = Object.keys(monthMap).sort();
         const values = labels.map((k) => monthMap[k]);
-        chartMoveOuts.setOption((window as any).buildMoveOutsBarOption(labels, values));
+        chartMoveOuts.setOption((window as any).buildMoveOutsBarOption(labels, values), true);
         const meta = document.getElementById('dashMoveOutsMeta');
         if (meta) meta.textContent = `Next 90 days: ${values.reduce((a, b) => a + b, 0)} move-outs`;
       }
@@ -1633,7 +1633,7 @@ async function fetchAndRenderDashboardData(): Promise<void> {
           groupMap[g].value += 1;
         }
         const data = Object.values(groupMap).sort((a, b) => b.value - a.value);
-        chartPortfolio.setOption((window as any).buildPortfolioTreemapOption(data));
+        chartPortfolio.setOption((window as any).buildPortfolioTreemapOption(data), true);
         const meta = document.getElementById('dashPortfolioTreeMeta');
         if (meta) meta.textContent = `${data.length} groups`;
       }
@@ -1681,7 +1681,7 @@ async function fetchAndRenderDashboardData(): Promise<void> {
         const labels = Array.from(new Set([...Object.keys(inByMonth), ...Object.keys(outByMonth)])).sort();
         const moveIns = labels.map((k) => inByMonth[k] || 0);
         const moveOuts = labels.map((k) => outByMonth[k] || 0);
-        chartVelocity.setOption((window as any).buildLeasingVelocityOption(labels, moveIns, moveOuts));
+        chartVelocity.setOption((window as any).buildLeasingVelocityOption(labels, moveIns, moveOuts), true);
         const meta = document.getElementById('dashVelocityMeta');
         if (meta) {
           meta.textContent = `In: ${moveIns.reduce((a, b) => a + b, 0)} · Out: ${moveOuts.reduce((a, b) => a + b, 0)}`;
@@ -1722,7 +1722,7 @@ async function fetchAndRenderDashboardData(): Promise<void> {
     // ── PM Performance Radar (multi-axis per PM from real WO data) ───────────────
     if (chartPmBar) {
       // @ts-ignore - buildPmRadarOption is defined elsewhere
-      chartPmBar.setOption(buildPmRadarOption(results));
+      chartPmBar.setOption(buildPmRadarOption(results), true);
       chartPmBar.hideLoading();
     }
 
@@ -1749,7 +1749,7 @@ async function fetchAndRenderDashboardData(): Promise<void> {
           : 'No open work orders';
       }
       // @ts-ignore
-      chartStatusDonut.setOption(buildOpenWoByAgeOption(bucketCounts));
+      chartStatusDonut.setOption(buildOpenWoByAgeOption(bucketCounts), true);
       chartStatusDonut.hideLoading();
     }
 
@@ -1760,7 +1760,7 @@ async function fetchAndRenderDashboardData(): Promise<void> {
       // @ts-ignore
       const { names, counts } = groupCount(openRows, pmField, 15);
       // @ts-ignore
-      chartPmLoad.setOption(buildPmLoadBarOption(names, counts));
+      chartPmLoad.setOption(buildPmLoadBarOption(names, counts), true);
       chartPmLoad.off('click');
       chartPmLoad.on('click', (params: any) => {
         const q = String(params?.name || '').trim();
@@ -1779,7 +1779,7 @@ async function fetchAndRenderDashboardData(): Promise<void> {
     // ── WO Type Treemap (category × urgency) ──────────────────────────────────
     if (chartWoType) {
       // @ts-ignore
-      chartWoType.setOption(buildWoTypeTreemapOption(results));
+      chartWoType.setOption(buildWoTypeTreemapOption(results), true);
       chartWoType.off('click');
       chartWoType.on('click', (params: any) => {
         const q = String(params?.name || '').trim();
@@ -1800,7 +1800,7 @@ async function fetchAndRenderDashboardData(): Promise<void> {
       // @ts-ignore
       const { names, counts } = groupCount(results, priorityField, 8);
       // @ts-ignore
-      chartUrgency.setOption(buildUrgencyBarOption(names, counts));
+      chartUrgency.setOption(buildUrgencyBarOption(names, counts), true);
       chartUrgency.off('click');
       chartUrgency.on('click', (params: any) => {
         const q = String(params?.name || '').trim();
