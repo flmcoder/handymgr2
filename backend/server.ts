@@ -3750,6 +3750,35 @@ function extractSiteManager(raw: any): string {
   return String(siteManager || '');
 }
 
+/**
+ * Build a SQL projection that reconstructs a MINIMAL raw_json object containing
+ * only the fields normalizePropertyRow actually reads. This avoids serializing
+ * and transferring the full AppFolio raw_json blob (which made /api/local/properties
+ * return ~4.5MB and take 12s+).
+ */
+function propertyRawProjection(rawExpr: string): string {
+  const r = rawExpr;
+  return `jsonb_build_object(
+    'SiteManager', coalesce(${r}->'SiteManager', ${r}->'site_manager'),
+    'units', coalesce(${r}->'units', ${r}->'Units'),
+    'owners', coalesce(${r}->'owners', ${r}->'Owners'),
+    'PropertyGroupIds', coalesce(${r}->'PropertyGroupIds', ${r}->'property_group_ids'),
+    'property_type', coalesce(${r}->>'property_type', ${r}->>'type', ${r}->>'Type'),
+    'maintenance_notes', coalesce(${r}->>'maintenance_notes', ${r}->>'maintenanceNotes', ${r}->>'MaintenanceNotes'),
+    'sqft', coalesce(${r}->>'sqft', ${r}->>'Sqft', ${r}->>'SquareFeet'),
+    'market_rent', coalesce(${r}->>'market_rent', ${r}->>'marketRent', ${r}->>'MarketRent'),
+    'maintenance_limit', coalesce(${r}->>'maintenance_limit', ${r}->>'maintenanceLimit', ${r}->>'MaintenanceLimit'),
+    'visibility', coalesce(${r}->>'visibility', ${r}->>'Visibility'),
+    'management_end_date', coalesce(${r}->>'management_end_date', ${r}->>'managementEndDate', ${r}->>'ManagementEndDate'),
+    'management_end_reason', coalesce(${r}->>'management_end_reason', ${r}->>'managementEndReason', ${r}->>'ManagementEndReason'),
+    'portfolio_id', coalesce(${r}->>'portfolio_id', ${r}->>'portfolioId', ${r}->>'PortfolioId'),
+    'portfolio', coalesce(${r}->>'portfolio', ${r}->>'portfolio_name', ${r}->>'portfolioName', ${r}->>'PortfolioName', ${r}->>'group_name', ${r}->>'property_group'),
+    'property_group', coalesce(${r}->>'property_group', ${r}->>'group_name', ${r}->>'group', ${r}->>'Group'),
+    'group', coalesce(${r}->>'group', ${r}->>'Group'),
+    'group_name', coalesce(${r}->>'group_name', ${r}->>'groupName', ${r}->>'GroupName')
+  ) as raw_json`;
+}
+
 function normalizePropertyRow(row: any): Record<string, any> {
   const raw = (row?.raw_json && typeof row.raw_json === 'object') ? row.raw_json : {};
   const siteManager = extractSiteManager(raw);
@@ -7484,8 +7513,9 @@ app.get('/api/local/properties', async (req: Request, res: Response) => {
     let rows: any[] = [];
 
     try {
+      const rawCols = propertyRawProjection('p.raw_json');
       rows = scopeIds.length
-        ? await queryClient`
+        ? await queryClient.unsafe(`
           select
             p.id,
             p.name,
@@ -7494,7 +7524,7 @@ app.get('/api/local/properties', async (req: Request, res: Response) => {
             p.city,
             p.state,
             p.zip,
-            p.raw_json,
+            ${rawCols},
             g.uuid as property_group_uuid,
             g.name as property_group_name
           from appfolio_properties p
@@ -7502,13 +7532,13 @@ app.get('/api/local/properties', async (req: Request, res: Response) => {
             on g.uuid = p.property_group_id
             or g.id = p.property_group_id
          where (
-           p.property_group_id = ANY(${scopeIds}::text[])
-           or p.raw_json->'PropertyGroupIds' ?| (${scopeIds}::text[])
+           p.property_group_id = ANY($1::text[])
+           or p.raw_json->'PropertyGroupIds' ?| ($1::text[])
          )
           order by p.name asc
-          limit ${limit}
-        `
-        : await queryClient`
+          limit $2
+        `, [scopeIds, limit])
+        : await queryClient.unsafe(`
           select
             p.id,
             p.name,
@@ -7517,7 +7547,7 @@ app.get('/api/local/properties', async (req: Request, res: Response) => {
             p.city,
             p.state,
             p.zip,
-            p.raw_json,
+            ${rawCols},
             g.uuid as property_group_uuid,
             g.name as property_group_name
           from appfolio_properties p
@@ -7525,8 +7555,8 @@ app.get('/api/local/properties', async (req: Request, res: Response) => {
             on g.uuid = p.property_group_id
             or g.id = p.property_group_id
           order by p.name asc
-          limit ${limit}
-        `;
+          limit $1
+        `, [limit]);
     } catch (joinError) {
       const message = String((joinError as any)?.message || joinError || '');
       const code = String((joinError as any)?.code || '');
@@ -7534,23 +7564,24 @@ app.get('/api/local/properties', async (req: Request, res: Response) => {
         throw joinError;
       }
 
+      const rawCols = propertyRawProjection('raw_json');
       rows = scopeIds.length
-        ? await queryClient`
-          select id, name, property_group_id, street, city, state, zip, raw_json
+        ? await queryClient.unsafe(`
+          select id, name, property_group_id, street, city, state, zip, ${rawCols}
           from appfolio_properties
           where (
-            property_group_id = ANY(${scopeIds}::text[])
-            or raw_json->'PropertyGroupIds' ?| (${scopeIds}::text[])
+            property_group_id = ANY($1::text[])
+            or raw_json->'PropertyGroupIds' ?| ($1::text[])
           )
           order by name asc
-          limit ${limit}
-        `
-        : await queryClient`
-          select id, name, property_group_id, street, city, state, zip, raw_json
+          limit $2
+        `, [scopeIds, limit])
+        : await queryClient.unsafe(`
+          select id, name, property_group_id, street, city, state, zip, ${rawCols}
           from appfolio_properties
           order by name asc
-          limit ${limit}
-        `;
+          limit $1
+        `, [limit]);
     }
 
     const results = (rows as any[])
